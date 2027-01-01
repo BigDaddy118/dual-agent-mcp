@@ -90,10 +90,49 @@ def build_codex_command(
     return cmd
 
 
-def _build_subprocess_env() -> dict[str, str]:
+def _build_worker_env() -> dict[str, str]:
+    """Environment for bridge-owned helper processes (keeps bridge venv intact)."""
     env = dict(os.environ)
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUTF8"] = "1"
+    return env
+
+
+def build_codex_subprocess_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
+    """Build clean UTF-8 env for `codex exec`, stripping the bridge's own venv from PATH.
+
+    When dual-agent-mcp runs via `uv run`, `VIRTUAL_ENV` and `<bridge>/.venv/Scripts` (or `/bin`)
+    are prepended to PATH. Inside Codex's workspace sandbox, invoking that external uv trampoline
+    can fail with permission denied; stripping it lets Codex use the host or target project Python.
+    """
+    env = dict(os.environ if base_env is None else base_env)
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
+
+    venv_roots: list[str] = []
+    raw_venv = env.pop("VIRTUAL_ENV", None)
+    if raw_venv:
+        venv_roots.append(os.path.normcase(os.path.normpath(raw_venv)))
+    if sys.prefix != sys.base_prefix:
+        venv_roots.append(os.path.normcase(os.path.normpath(sys.prefix)))
+
+    if venv_roots:
+        path_key = next((k for k in env if k.upper() == "PATH"), "PATH")
+        raw_path = env.get(path_key, "")
+        if raw_path:
+            kept: list[str] = []
+            for entry in raw_path.split(os.pathsep):
+                if not entry:
+                    continue
+                norm_entry = os.path.normcase(os.path.normpath(entry))
+                inside_bridge_venv = any(
+                    norm_entry == root or norm_entry.startswith(root + os.sep)
+                    for root in venv_roots
+                )
+                if not inside_bridge_venv:
+                    kept.append(entry)
+            env[path_key] = os.pathsep.join(kept)
+
     return env
 
 
@@ -279,7 +318,7 @@ class CodexRunner:
             cmd,
             prompt=guarded_prompt,
             cwd=workspace,
-            env=_build_subprocess_env(),
+            env=build_codex_subprocess_env(),
             timeout_sec=effective_timeout,
         )
         error_msg = ""
@@ -435,7 +474,7 @@ class CodexRunner:
 
         popen_kwargs: dict[str, Any] = {
             "cwd": str(workspace),
-            "env": _build_subprocess_env(),
+            "env": _build_worker_env(),
             "stdin": subprocess.DEVNULL,
             "stdout": subprocess.DEVNULL,
             "stderr": subprocess.DEVNULL,

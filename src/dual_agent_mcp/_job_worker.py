@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
 import time
 from pathlib import Path
 from typing import Any
 
 from .audit import AuditLogger, JobStore, utc_now_iso
-from .codex_runner import run_process_with_timeout
+from .codex_runner import build_codex_subprocess_env, run_process_with_timeout
 from .safety import verify_git_boundaries
 
 
@@ -43,9 +42,7 @@ def _run_worker(spec_path: Path) -> int:
     jobs = JobStore(state_dir)
     audit = AuditLogger(logs_dir)
 
-    env = dict(os.environ)
-    env["PYTHONIOENCODING"] = "utf-8"
-    env["PYTHONUTF8"] = "1"
+    env = build_codex_subprocess_env()
 
     started = time.monotonic()
     exit_code: int | None = None

@@ -241,3 +241,25 @@ time.sleep(30)
     assert timed_out is True
     assert exit_code is None
     assert elapsed < 8.0
+
+
+def test_build_codex_subprocess_env_strips_bridge_venv(tmp_path: Path) -> None:
+    from dual_agent_mcp.codex_runner import build_codex_subprocess_env
+
+    fake_venv = tmp_path / "bridge" / ".venv"
+    venv_scripts = fake_venv / ("Scripts" if os.name == "nt" else "bin")
+    host_bin = tmp_path / "host_python"
+    base_env = {
+        "VIRTUAL_ENV": str(fake_venv),
+        "PATH": os.pathsep.join([str(venv_scripts), str(host_bin)]),
+        "OTHER": "keep-me",
+    }
+
+    cleaned = build_codex_subprocess_env(base_env)
+    assert "VIRTUAL_ENV" not in cleaned
+    assert cleaned["PYTHONIOENCODING"] == "utf-8"
+    assert cleaned["PYTHONUTF8"] == "1"
+    assert cleaned["OTHER"] == "keep-me"
+    path_entries = cleaned["PATH"].split(os.pathsep)
+    assert str(venv_scripts) not in path_entries
+    assert str(host_bin) in path_entries
