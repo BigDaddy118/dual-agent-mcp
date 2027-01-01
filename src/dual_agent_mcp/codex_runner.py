@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -93,6 +95,71 @@ def _build_subprocess_env() -> dict[str, str]:
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUTF8"] = "1"
     return env
+
+
+def _terminate_process_tree(proc: subprocess.Popen[str]) -> None:
+    """Terminate a process and all child processes cleanly across Windows and POSIX."""
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+            return
+        except (OSError, subprocess.SubprocessError):
+            pass
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+            return
+        except OSError:
+            pass
+    with contextlib.suppress(OSError):
+        proc.kill()
+
+
+def run_process_with_timeout(
+    cmd: list[str],
+    *,
+    prompt: str,
+    cwd: Path,
+    env: dict[str, str],
+    timeout_sec: int,
+) -> tuple[int | None, str, str, bool]:
+    """Run a subprocess with stdin prompt and full process-tree cleanup on timeout.
+
+    Returns (exit_code, stdout, stderr, timed_out).
+    """
+    popen_kwargs: dict[str, Any] = {
+        "cwd": str(cwd),
+        "env": env,
+        "stdin": subprocess.PIPE,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+    }
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    else:
+        popen_kwargs["start_new_session"] = True
+
+    proc = subprocess.Popen(cmd, **popen_kwargs)
+    try:
+        stdout, stderr = proc.communicate(input=prompt, timeout=timeout_sec)
+        return proc.returncode, stdout or "", stderr or "", False
+    except subprocess.TimeoutExpired:
+        _terminate_process_tree(proc)
+        try:
+            stdout, stderr = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            stdout, stderr = "", ""
+        return None, stdout or "", stderr or "", True
 
 
 def _is_pid_running(pid: int | None) -> bool:
@@ -208,46 +275,24 @@ class CodexRunner:
         )
 
         started = time.monotonic()
-        exit_code: int | None = None
-        stdout = ""
-        stderr = ""
-        status = "ok"
+        exit_code, stdout, stderr, timed_out = run_process_with_timeout(
+            cmd,
+            prompt=guarded_prompt,
+            cwd=workspace,
+            env=_build_subprocess_env(),
+            timeout_sec=effective_timeout,
+        )
         error_msg = ""
-
-        try:
-            proc = subprocess.run(
-                cmd,
-                input=guarded_prompt,
-                cwd=str(workspace),
-                env=_build_subprocess_env(),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=effective_timeout,
-                check=False,
-            )
-            exit_code = proc.returncode
-            stdout = proc.stdout or ""
-            stderr = proc.stderr or ""
-            if exit_code != 0:
-                status = "failed"
-        except subprocess.TimeoutExpired as exc:
+        if timed_out:
             status = "timed_out"
-            stdout = (
-                exc.stdout.decode("utf-8", errors="replace")
-                if isinstance(exc.stdout, bytes)
-                else (exc.stdout or "")
-            )
-            stderr = (
-                exc.stderr.decode("utf-8", errors="replace")
-                if isinstance(exc.stderr, bytes)
-                else (exc.stderr or "")
-            )
             error_msg = (
                 f"Timed out after {effective_timeout}s. "
                 "Use codex_start_job + codex_check_job for long-running verification scripts."
             )
+        elif exit_code != 0:
+            status = "failed"
+        else:
+            status = "ok"
 
         duration_sec = time.monotonic() - started
         violations = (

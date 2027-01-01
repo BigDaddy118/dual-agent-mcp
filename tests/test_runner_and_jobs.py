@@ -213,3 +213,31 @@ print("异步校验完成：无异常")
 
     missing = runner.check_job("nonexistent-job-id")
     assert missing["status"] == "not_found"
+
+
+def test_codex_sync_timeout_terminates_process_tree(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    fake_bin = _create_fake_codex(
+        tmp_path,
+        """
+import sys, time
+_ = sys.stdin.read()
+print("starting slow task", flush=True)
+time.sleep(30)
+""".strip(),
+    )
+    from dual_agent_mcp.codex_runner import run_process_with_timeout
+
+    started = time.monotonic()
+    exit_code, _out, _err, timed_out = run_process_with_timeout(
+        [fake_bin],
+        prompt="hello",
+        cwd=workspace,
+        env=dict(os.environ),
+        timeout_sec=1,
+    )
+    elapsed = time.monotonic() - started
+    assert timed_out is True
+    assert exit_code is None
+    assert elapsed < 8.0

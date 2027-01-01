@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Any
 
 from .audit import AuditLogger, JobStore, utc_now_iso
+from .codex_runner import run_process_with_timeout
 from .safety import verify_git_boundaries
 
 
@@ -55,36 +55,18 @@ def _run_worker(spec_path: Path) -> int:
     error_msg = ""
 
     try:
-        proc = subprocess.run(
+        exit_code, stdout, stderr, timed_out = run_process_with_timeout(
             command,
-            input=prompt,
-            cwd=str(workspace),
+            prompt=prompt,
+            cwd=workspace,
             env=env,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout_sec,
-            check=False,
+            timeout_sec=timeout_sec,
         )
-        exit_code = proc.returncode
-        stdout = proc.stdout or ""
-        stderr = proc.stderr or ""
-        if exit_code != 0:
+        if timed_out:
+            status = "timed_out"
+            error_msg = f"Async job timed out after {timeout_sec}s."
+        elif exit_code != 0:
             status = "failed"
-    except subprocess.TimeoutExpired as exc:
-        status = "timed_out"
-        stdout = (
-            exc.stdout.decode("utf-8", errors="replace")
-            if isinstance(exc.stdout, bytes)
-            else (exc.stdout or "")
-        )
-        stderr = (
-            exc.stderr.decode("utf-8", errors="replace")
-            if isinstance(exc.stderr, bytes)
-            else (exc.stderr or "")
-        )
-        error_msg = f"Async job timed out after {timeout_sec}s."
     except Exception as exc:  # noqa: BLE001
         status = "failed"
         error_msg = f"{type(exc).__name__}: {exc}"
