@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# dual-agent-mcp local runtime & private configs
+state/
+logs/
+.dual-agent-mcp/
+bridge.local.toml
+*.local.toml
+.env.local

@@ -1,0 +1,8 @@
+{
+  "setupCommands": [
+    "command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh",
+    "uv tool install --from git+https://github.com/BigDaddy118/dual-agent-mcp.git dual-agent-mcp",
+    "command -v codex >/dev/null 2>&1 || npm install -g @openai/codex"
+  ],
+  "notes": "Configure OPENAI_API_KEY (for headless Codex CLI) and optional DEEPSEEK_API_KEY in Antigravity Project Settings > Environment / Network Secrets. Never commit secrets into the repository."
+}

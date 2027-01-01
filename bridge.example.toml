@@ -1,0 +1,69 @@
+# Example configuration for dual-agent-mcp.
+# Copy this file to `bridge.local.toml` (git-ignored) or store it outside the repo,
+# then pass `--config /path/to/your-config.toml` or set `DUAL_AGENT_CONFIG`.
+
+[bridge]
+# Target project directory that Codex will inspect or review.
+# Relative paths resolve against this config file's directory.
+workspace = "."
+
+# Directories for runtime round counters, async job metadata, and audit logs.
+# Keeping these outside the target repository prevents polluting project git history.
+state_dir = "./state"
+logs_dir = "./logs"
+
+# Circuit breaker: maximum automated Codex calls per task_id before returning [BLOCKED].
+max_rounds = 2
+
+# Default synchronous timeout in seconds for codex_run.
+default_timeout_sec = 240
+
+[codex]
+# Codex CLI executable name or absolute path (auto-resolves codex.cmd on Windows).
+bin = "codex"
+
+# Extra CLI flags forwarded to `codex exec`, e.g. ["--model", "o3"].
+extra_args = []
+
+# Sandbox flags used when writable=true (writable=false always enforces --sandbox read-only).
+writable_args = ["--sandbox", "workspace-write"]
+
+# Allow auditing workspaces that are not Git repositories.
+skip_git_repo_check = true
+
+# Prevent non-interactive `codex exec` from rejecting commands under a TUI `on-request` default.
+non_interactive_approval = true
+
+[boundaries]
+# Directories or file prefixes Codex is permitted to modify when writable=true.
+allowed_write_paths = [
+    "docs/reviews/",
+    "audit/",
+]
+
+# Directories or file prefixes Codex must NEVER modify.
+forbidden_paths = [
+    "data/raw/",
+    "secrets/",
+    ".env",
+]
+
+# When workspace is a git repo and writable=true, inspect newly modified files after execution
+# and report any touch inside forbidden_paths (or outside allowed_write_paths).
+enforce_git_boundary_check = true
+
+[polish]
+# Any OpenAI-compatible chat completions endpoint (DeepSeek, Ollama, vLLM, LM Studio, etc.).
+base_url = "https://api.deepseek.com"
+model = "deepseek-chat"
+
+# Environment variable holding the API key (never hardcode keys in TOML files).
+api_key_env = "DEEPSEEK_API_KEY"
+
+# Maximum characters accepted per sanitized polish request.
+max_chars = 12000
+timeout_sec = 90
+
+# Optional custom prompt templates by goal name:
+# [polish.goals]
+# changelog = "Rewrite these release notes into concise, accurate technical prose."
